@@ -81,24 +81,6 @@ SAYU は、バーチャルアナログ・シンセです。Raspberry Pi Pico 2 �
 
 ※ PAN JUMP / BINAURAL / ARP LATCH はパッド全体の設定で、パッチには保存されません。
 
-## ビルド / Build
-
-[VitaSDK](https://vitasdk.org/) が必要です。
-
-```sh
-export VITASDK=/home/os/vitasdk      # VitaSDK のインストール先
-./build.sh                            # build/SAYU.vpk ができます
-```
-
-ソース構成:
-
-| ファイル | 内容 |
-|---|---|
-| `src/dsp.h` | シンセエンジン(Pico 2 版と共通) |
-| `src/app.h` | UI、スプラッシュ、タッチ鍵盤、アルペジエーター、パッド保存 |
-| `src/gfx.h`, `src/font8x16.h` | ソフトウェア描画(960x544)とビットマップフォント |
-| `src/main.cpp` | Vita 用の入出力(画面・タッチ・ボタン・オーディオ) |
-
 ## Pico 2 版との違い / Differences from the Pico 2 version
 
 - USB-MIDI 入力はありません(Vita には実用的な USB ホストがないため)。タッチ鍵盤で演奏します。
