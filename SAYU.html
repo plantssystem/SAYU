@@ -99,7 +99,7 @@ footer b{color:#fff;font-weight:600}
 const NV = 8, BLK = 32;
 // parameter indices (same order as the hardware versions)
 const W1=0,W2=1,DET=2,SEMI=3,PWM=4,SYNC=5,FM=6,NOISE=7,CUT=8,RES=9,FENV=10,FTYPE=11,ATK=12,DEC=13,SUS=14,REL=15,
-      FATK=16,FDEC=17,FSUS=18,FREL=19,LFR=20,LFP=21,LFF=22,UNI=23,GLIDE=24,VOL=25,PAN=28,PJ=29,BIN=30;
+      REAR=26,RFX=27,FATK=16,FDEC=17,FSUS=18,FREL=19,LFR=20,LFP=21,LFF=22,UNI=23,GLIDE=24,VOL=25,PAN=28,PJ=29,BIN=30;
 
 class Voice {
   constructor() {
@@ -108,8 +108,23 @@ class Voice {
     this.lA = 0; this.lF = 0; this.spread = 0; this.gain = 1; this.pj = 0; this.lpL = 0; this.lpR = 0;
     this.cgl = 0; this.cgr = 0; this.cdL = 0; this.cdR = 0; this.caL = 1; this.caR = 1; this.fresh = true;
     this.dl = new Float32Array(32); this.wi = 0;
-    this.s1a = 0; this.s2a = 0; this.s1b = 0; this.s2b = 0; this.age = 0;
+    this.s1a = 0; this.s2a = 0; this.s1b = 0; this.s2b = 0; this.age = 0; this.back = 0; this.cb = 0; this.lpB = 0;
   }
+}
+
+
+class Rev {
+  constructor(sr){ const sc=sr/44100, cl=[1116,1188,1277,1356,1422,1491,1557,1617], al=[556,441,341,225];
+    const mk=(n)=>({b:new Float32Array(Math.max(2,Math.round(n*sc))),i:0,s:0});
+    this.cL=cl.map(n=>mk(n)); this.cR=cl.map(n=>mk(n+23)); this.aL=al.map(n=>mk(n)); this.aR=al.map(n=>mk(n+11));
+    this.pd=new Float32Array(Math.round(.02*sr)); this.pi=0; this.fb=.88; this.damp=.3; this.oL=0; this.oR=0; }
+  run(x){ const pd=this.pd; const xin=pd[this.pi]; pd[this.pi]=x; this.pi=(this.pi+1)%pd.length;
+    const inp=xin*.03+1e-18; let sl=0,sr=0;
+    for(const c of this.cL){ const y=c.b[c.i]; c.s=y*(1-this.damp)+c.s*this.damp; c.b[c.i]=inp+c.s*this.fb; c.i=(c.i+1)%c.b.length; sl+=y; }
+    for(const c of this.cR){ const y=c.b[c.i]; c.s=y*(1-this.damp)+c.s*this.damp; c.b[c.i]=inp+c.s*this.fb; c.i=(c.i+1)%c.b.length; sr+=y; }
+    for(const a of this.aL){ const y=a.b[a.i]; const o=-sl+y; a.b[a.i]=sl+y*.5; a.i=(a.i+1)%a.b.length; sl=o; }
+    for(const a of this.aR){ const y=a.b[a.i]; const o=-sr+y; a.b[a.i]=sr+y*.5; a.i=(a.i+1)%a.b.length; sr=o; }
+    this.oL=sl; this.oR=sr; }
 }
 
 class SayuProc extends AudioWorkletProcessor {
@@ -119,7 +134,7 @@ class SayuProc extends AudioWorkletProcessor {
     this.P = new Float32Array(40);
     this.V = []; for (let i = 0; i < NV; i++) this.V.push(new Voice());
     this.rng = 22222; this.voiceClock = 0; this.lastFreq = 440; this.lfoPh = 0;
-    this.mixL = new Float32Array(BLK); this.mixR = new Float32Array(BLK);
+    this.rev = new Rev(sampleRate); this.revIn = new Float32Array(BLK); this.mixL = new Float32Array(BLK); this.mixR = new Float32Array(BLK);
     this.pb = {}; this.pkL = 0; this.pkR = 0; this.cnt = 0;
     this.port.onmessage = (e) => {
       const m = e.data;
@@ -144,10 +159,11 @@ class SayuProc extends AudioWorkletProcessor {
     v.freq = P[GLIDE] > 0.01 ? this.lastFreq : v.tgt;
     v.spread = spread; v.gain = gain; v.gate = 1;
     v.pj = this.frand() * P[PJ];
+    v.back = (P[BIN] > 0.5 && (this.frand() + 1) * 0.5 < P[REAR]) ? 1 : 0;
     v.stA = 1; v.stF = 1; v.age = ++this.voiceClock;
-    if (v.lA < 0.001) { v.ph1 = this.frand() * 0.5 + 0.5; v.ph2 = v.ph1; v.s1a = v.s2a = v.s1b = v.s2b = 0; v.lpL = v.lpR = 0; v.dl.fill(0); v.fresh = true; }
+    if (v.lA < 0.001) { v.cb = v.back; v.ph1 = this.frand() * 0.5 + 0.5; v.ph2 = v.ph1; v.s1a = v.s2a = v.s1b = v.s2b = 0; v.lpL = v.lpR = 0; v.dl.fill(0); v.fresh = true; }
     let pp = (P[PAN] * 2 - 1) + v.pj; if (pp > 1) pp = 1; if (pp < -1) pp = -1;
-    this.port.postMessage({ t: 'n', note, pp, bin: P[BIN] > 0.5 ? 1 : 0, vel: vel / 127 });
+    this.port.postMessage({ t: 'n', note, pp, back: v.back, bin: P[BIN] > 0.5 ? 1 : 0, vel: vel / 127 });
   }
   noteOn(note, vel) {
     this.lastFreq = this.midiHz(note);
@@ -201,14 +217,16 @@ class SayuProc extends AudioWorkletProcessor {
   block(L, R, off) {
     const SR = this.SR, b = this.pb, mixL = this.mixL, mixR = this.mixR;
     this.prep();
-    mixL.fill(0); mixR.fill(0);
+    mixL.fill(0); mixR.fill(0); const revIn = this.revIn; revIn.fill(0); const F = this.P[RFX];
     for (let n = 0; n < NV; n++) {
       const v = this.V[n]; if (v.stA === 0) continue;
       v.freq += (v.tgt - v.freq) * b.gl;
       const pitchMul = (1 + b.lfoPitch) * (1 + v.spread * b.detune * 0.6);
       let dt1 = v.freq * pitchMul / SR, dt2 = dt1 * b.semiMul * (1 + b.detune);
       if (dt1 > 0.45) dt1 = 0.45; if (dt2 > 0.45) dt2 = 0.45;
-      let cm = b.cutoff + b.fenv * v.lF + b.lfoFilt + (v.vel - 0.8) * 0.1;
+      v.cb += (v.back - v.cb) * 0.35; const bf = v.cb * F;
+      const kB = bf > 0.002 ? 1 - Math.exp(-6.2831853 * (12000 * Math.pow(0.3, bf)) / SR) : 1, lvB = 1 - 0.2 * bf, snd = bf * 1.6;
+      let cm = b.cutoff + b.fenv * v.lF + b.lfoFilt + (v.vel - 0.8) * 0.1 - 0.3 * bf;
       if (cm < 0) cm = 0; if (cm > 1) cm = 1;
       let fc = 20 * Math.pow(1000, cm); if (fc > 16000) fc = 16000;
       if (fc > SR * 0.4) fc = SR * 0.4;
@@ -255,7 +273,8 @@ class SayuProc extends AudioWorkletProcessor {
           const w3 = y - v.s2b, w1 = a1 * v.s1b + a2 * w3, w2 = v.s2b + a2 * v.s1b + a3 * w3;
           v.s1b = 2 * w1 - v.s1b; v.s2b = 2 * w2 - v.s2b; y = w2;
         }
-        const s = y * v.lA * v.gain * (0.5 + 0.5 * v.vel);
+        let s = y * v.lA * v.gain * (0.5 + 0.5 * v.vel) * lvB;
+        if (bf > 0.002) { v.lpB += kB * (s - v.lpB); s = v.lpB; revIn[i] += s * (sgl + sgr) * 0.5 * snd; } else v.lpB = s;
         sgl += dgl; sgr += dgr;
         if (b.bin) {
           sdL += ddL; sdR += ddR; saL += daL; saR += daR;
@@ -270,7 +289,9 @@ class SayuProc extends AudioWorkletProcessor {
         } else { mixL[i] += s * sgl; mixR[i] += s * sgr; }
       }
     }
+    const rv = this.rev;
     for (let i = 0; i < BLK; i++) {
+      rv.run(revIn[i]); mixL[i] += rv.oL * 1.4; mixR[i] += rv.oR * 1.4;
       const l = this.limiter(mixL[i] * 3), r = this.limiter(mixR[i] * 3);
       L[off + i] = l; R[off + i] = r;
       const al = Math.abs(l), ar = Math.abs(r); if (al > this.pkL) this.pkL = al; if (ar > this.pkR) this.pkR = ar;
@@ -297,13 +318,13 @@ const PD=[ // k,name,group,min,max,step,type
  [12,'ATTACK','AMP ENV',0,1,.01],[13,'DECAY','AMP ENV',0,1,.01],[14,'SUSTAIN','AMP ENV',0,1,.01],[15,'RELEASE','AMP ENV',0,1,.01],
  [16,'ATTACK','FILTER ENV',0,1,.01],[17,'DECAY','FILTER ENV',0,1,.01],[18,'SUSTAIN','FILTER ENV',0,1,.01],[19,'RELEASE','FILTER ENV',0,1,.01],
  [20,'RATE','LFO',0,1,.01],[21,'→ PITCH','LFO',0,1,.01],[22,'→ FILTER','LFO',0,1,.01],
- [30,'BINAURAL','SPACE',0,1,1,'sw'],[29,'PAN JUMP','SPACE',0,1,.01],[28,'PAN','SPACE',0,1,.01],[25,'VOLUME','SPACE',0,1,.01]
+ [30,'BINAURAL','SPACE',0,1,1,'sw'],[29,'PAN JUMP','SPACE',0,1,.01],[26,'REAR','SPACE',0,1,.01],[27,'REAR FX','SPACE',0,1,.01],[28,'PAN','SPACE',0,1,.01],[25,'VOLUME','SPACE',0,1,.01]
 ];
 const WAVES=['SAW','PULSE','TRI','NOISE'],FT=['LP 12','LP 24','HP','BP'];
-const D={0:0,1:0,2:.25,3:0,4:.5,5:0,6:0,7:0,8:.55,9:.2,10:.3,11:1,12:.02,13:.4,14:.6,15:.3,16:.02,17:.4,18:.3,19:.3,20:.3,21:0,22:0,23:0,24:0,25:.7,28:.5,29:.8,30:1};
+const D={0:0,1:0,2:.25,3:0,4:.5,5:0,6:0,7:0,8:.55,9:.2,10:.3,11:1,12:.02,13:.4,14:.6,15:.3,16:.02,17:.4,18:.3,19:.3,20:.3,21:0,22:0,23:0,24:0,25:.7,28:.5,29:.8,30:1,26:.35,27:.7};
 const N=(o)=>Object.assign({},D,o);
 const PRESETS=[
- ['ORBIT',N({0:0,1:2,2:.67,3:0,4:.76,5:0,6:0,7:0,8:.59,9:0,10:.35,11:1,12:0,13:.4,14:.67,15:.81,16:0,17:.4,18:.78,19:.96,20:.64,21:0,22:.06,23:1,24:0,25:.7,28:.5,29:1,30:1})],
+ ['ORBIT',N({0:0,1:2,2:.67,3:0,4:.76,5:0,6:0,7:0,8:.59,9:0,10:.35,11:1,12:0,13:.4,14:.67,15:.81,16:0,17:.4,18:.78,19:.96,20:.64,21:0,22:.06,23:1,24:0,25:.7,28:.5,29:1,30:1,26:.4,27:.75})],
  ['GLASS PAD',N({0:2,1:0,2:.4,8:.45,12:.5,14:.8,15:.7,20:.2,22:.2,29:.6})],
  ['PULSE BASS',N({0:1,1:1,3:-12,4:.3,8:.3,10:.6,13:.25,14:.3,15:.15,24:.1,29:.3})],
  ['SYNC SCREAM',N({5:1,3:7,8:.7,9:.4,10:.6,13:.3,14:.5,29:.9})],
@@ -364,7 +385,7 @@ function refreshCtl(k){ const c=ctl[k]; if(!c) return; const v=P[k];
 function loadPreset(i){ cur=(i+PRESETS.length)%PRESETS.length; const pr=PRESETS[cur][1]; for(const k in pr) P[k]=pr[k];
   if(node) node.port.postMessage({t:'P',P:Array.from(P)}); for(const k in ctl) refreshCtl(+k);
   document.getElementById('pname').textContent=(cur+1+'').padStart(2,'0')+' '+PRESETS[cur][0]; }
-function randomize(){ const keep=[25,28,30]; const r=Math.random;
+function randomize(){ const keep=[25,28,30,26,27]; const r=Math.random;
   for(const d of PD){ const k=d[0]; if(keep.includes(k)) continue; const ty=d[6];
     if(ty==='wave') P[k]=Math.floor(r()*(k===0?3.6:3.2)); else if(ty==='ftype') P[k]=Math.floor(r()*2.4); else if(ty==='sw') P[k]=r()<.3?1:0;
     else if(k===3) P[k]=[0,0,0,5,7,12,-12,-5][Math.floor(r()*8)]; else P[k]=r()*(d[4]-d[3])+d[3]; }
@@ -462,9 +483,9 @@ addEventListener('resize',resize); resize();
 const orbs=[]; let T=0, lastT=performance.now();
 const RED='#e60012';
 function onVoice(m){ // a note started: the sound jumps to pan position m.pp (-1 left ... +1 right)
-  const az=m.pp*Math.PI/2, R=Math.max(125,Math.min(250,265-(m.note-36)*1.9));
+  const th=m.pp*Math.PI/2, az=m.back?Math.PI-th:th, R=Math.max(125,Math.min(250,265-(m.note-36)*1.9));
   if(orbs.some(q=>q.note===m.note&&q.age<.06)) return;
-  const o={note:m.note,az,R,held:true,rel:0,age:0,vel:m.vel,bin:m.bin};
+  const o={note:m.note,az,back:!!m.back,R,held:true,rel:0,age:0,vel:m.vel,bin:m.bin};
   const a=(m.pp+1)*Math.PI/4; o.gL=m.bin?Math.cos(a):.7; o.gR=m.bin?Math.sin(a):.7;
   orbs.push(o); if(orbs.length>16) orbs.shift();
   ear.l=Math.max(ear.l,o.gL*(0.5+m.vel*.5)); ear.r=Math.max(ear.r,o.gR*(0.5+m.vel*.5)); }
@@ -475,14 +496,16 @@ function frame(now){ requestAnimationFrame(frame); const dt=Math.min(.05,(now-la
   // reference rings
   g.lineWidth=1; g.strokeStyle='#333';
   for(const R of [125,190,255]){ g.beginPath(); g.arc(cx,cy,R*S,0,6.283); g.stroke(); }
-  g.fillStyle='#777'; g.font=(11*S+2)+'px sans-serif'; g.textAlign='center'; g.fillText('L',cx-285*S,cy+4); g.fillText('R',cx+285*S,cy+4); g.fillText('FRONT',cx,cy-268*S);
+  g.fillStyle='#777'; g.font=(11*S+2)+'px sans-serif'; g.textAlign='center'; g.fillText('L',cx-285*S,cy+4); g.fillText('R',cx+285*S,cy+4); g.fillText('FRONT',cx,cy-268*S); g.fillText('BACK',cx,cy+278*S);
   // orbs (flat dots at the real pan position)
   for(let i=orbs.length-1;i>=0;i--){ const o=orbs[i]; o.age+=dt; if(!o.held) o.rel+=dt; const al=o.held?1:Math.max(0,1-o.rel/.9); if(al<=0){ orbs.splice(i,1); continue; }
     const x=cx+o.R*S*Math.sin(o.az), y=cy-o.R*S*Math.cos(o.az);
     const bf=Math.max(0,1-o.age/.5)*al;
     if(bf>0&&o.bin){ g.lineWidth=1+2*bf; for(const side of [0,1]){ g.strokeStyle=RED; g.globalAlpha=bf*(side?o.gR:o.gL); g.beginPath(); g.moveTo(x,y); g.lineTo(cx+(side?hr+4*S:-hr-4*S),cy+2*S); g.stroke(); } }
-    g.globalAlpha=al; g.fillStyle='#fff'; g.beginPath(); g.arc(x,y,(5+o.vel*5)*S,0,6.283); g.fill();
-    if(o.age<.5){ g.globalAlpha=1-o.age/.5; g.strokeStyle=RED; g.lineWidth=2; g.beginPath(); g.arc(x,y,(8+o.age*60)*S,0,6.283); g.stroke(); }
+    if(o.back){ for(let k=1;k<=3;k++){ const ph=o.age-k*.18; if(ph>0&&ph<1.4){ g.globalAlpha=al*(1-ph/1.4)*.7; g.strokeStyle=RED; g.lineWidth=1.5; g.beginPath(); g.arc(x,y,(8+ph*70)*S,0,6.283); g.stroke(); } } }
+    g.globalAlpha=al; g.fillStyle=o.back?RED:'#fff'; g.beginPath(); g.arc(x,y,(5+o.vel*5)*S,0,6.283); g.fill();
+    if(o.back){ g.strokeStyle='#fff'; g.lineWidth=1.5; g.beginPath(); g.arc(x,y,(8+o.vel*5)*S,0,6.283); g.stroke(); }
+    if(o.age<.5&&!o.back){ g.globalAlpha=1-o.age/.5; g.strokeStyle=RED; g.lineWidth=2; g.beginPath(); g.arc(x,y,(8+o.age*60)*S,0,6.283); g.stroke(); }
     g.globalAlpha=1; }
   // head
   g.fillStyle='#111'; g.strokeStyle='#fff'; g.lineWidth=1.5;
@@ -492,7 +515,7 @@ function frame(now){ requestAnimationFrame(frame); const dt=Math.min(.05,(now-la
     g.fillStyle=lv>.04?RED:'#111'; g.globalAlpha=lv>.04?.25+.75*lv:1; g.beginPath(); g.ellipse(ex,ey,(9+8*lv)*S,(17+8*lv)*S,0,0,6.283); g.fill(); g.globalAlpha=1;
     g.strokeStyle='#fff'; g.lineWidth=1.5; g.beginPath(); g.ellipse(ex,ey,9*S,17*S,0,0,6.283); g.stroke(); }
   g.strokeStyle=RED; g.lineWidth=3*S; g.beginPath(); g.arc(cx,cy,hr+8*S,Math.PI*1.03,Math.PI*1.97); g.stroke();
-  document.getElementById('hud').innerHTML='VOICES <em>'+orbs.filter(o=>o.held).length+'</em> · L <em>'+(meter.l*100|0)+'</em> R <em>'+(meter.r*100|0)+'</em><br>FRONT ▲ · 左右に音が跳ぶ pan jump';
+  document.getElementById('hud').innerHTML='VOICES <em>'+orbs.filter(o=>o.held).length+'</em> · L <em>'+(meter.l*100|0)+'</em> R <em>'+(meter.r*100|0)+'</em><br>FRONT ▲ 白 / BACK ▼ 赤 + 残響';
 }
 requestAnimationFrame(frame);
 loadPreset(0); for(const k in ctl) refreshCtl(+k);
