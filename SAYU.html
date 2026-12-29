@@ -49,7 +49,7 @@ input[type=range]::-webkit-slider-runnable-track{height:2px;background:#fff}
 input[type=range]::-webkit-slider-thumb{-webkit-appearance:none;width:10px;height:16px;margin-top:-7px;background:var(--r);border:0;border-radius:0}
 input[type=range]::-moz-range-track{height:2px;background:#fff}
 input[type=range]::-moz-range-thumb{width:10px;height:16px;background:var(--r);border:0;border-radius:0}
-#kbwrap{padding:4px 10px 6px}
+#kbwrap{position:sticky;bottom:0;z-index:20;background:#000;padding:6px 10px 8px;border-top:1px solid #fff}
 #kb{position:relative;display:flex;height:96px;border:1px solid #fff;overflow:hidden;touch-action:none;background:#fff}
 .wk{flex:1;background:#fff;border-right:1px solid #000;position:relative}
 .wk:last-of-type{border-right:0}
@@ -57,6 +57,7 @@ input[type=range]::-moz-range-thumb{width:10px;height:16px;background:var(--r);b
 .wk small{position:absolute;bottom:3px;left:0;right:0;text-align:center;font-size:9px;color:#000}
 .bk{position:absolute;top:0;height:60%;width:3.1%;background:#000;z-index:2}
 .bk.dn{background:var(--r)}
+@media(max-width:700px){header{gap:8px;padding:10px 12px 6px}header small:first-of-type{display:none}header small{white-space:nowrap;font-size:11px}h1{font-size:22px}#kb{height:118px}.bar{padding:6px 6px}#grid{padding:0 6px 8px}#stage{margin:0 6px}}
 footer{padding:8px 18px 18px;font-size:11px;color:var(--dim);display:flex;flex-wrap:wrap;gap:6px 18px}
 footer b{color:#fff;font-weight:600}
 </style>
@@ -86,12 +87,13 @@ footer b{color:#fff;font-weight:600}
 
 <div id="grid"></div>
 
-<div id="kbwrap"><div id="kb"></div></div>
+
 <footer>
   <span><b>PC keys</b> A W S E D F T G Y H U J K O L P ; · <b>Z / X</b> octave</span>
   <span id="midist"><b>MIDI</b> —</span>
   <span>created by plantssystem</span>
 </footer>
+<div id="kbwrap"><div id="kb"></div></div>
 
 <script type="text/plain" id="wk">// SAYU synth engine (AudioWorklet) - port of the Pico 2 / PS Vita engine: 8 voices, binaural pan jump
 const NV = 8, BLK = 32;
@@ -375,12 +377,15 @@ document.getElementById('rnd').onclick=randomize;
 document.getElementById('panic').onclick=panic;
 
 /* ---------- keyboard ---------- */
-const kb=document.getElementById('kb'); const NWK=21, BASE=48; const keyEls={};
-{ const wmap=[0,2,4,5,7,9,11]; const names=['C','D','E','F','G','A','B'];
+const kb=document.getElementById('kb'); const BASE=48; let keyEls={}, NWK=0;
+function buildKb(){ const n=innerWidth<700?15:21; if(n===NWK) return; NWK=n; kb.innerHTML=''; keyEls={};
+  const wmap=[0,2,4,5,7,9,11];
   for(let i=0;i<NWK;i++){ const n=BASE+Math.floor(i/7)*12+wmap[i%7]; const e=document.createElement('div'); e.className='wk'; e.dataset.n=n;
     if(i%7===0) e.innerHTML='<small>C'+(Math.floor(n/12)-1)+'</small>'; kb.appendChild(e); keyEls[n]=e; }
+  const bw=innerWidth<700?4.6:3.1;
   for(let i=0;i<NWK-1;i++){ const m=i%7; if(m===2||m===6) continue; const n=BASE+Math.floor(i/7)*12+wmap[m]+1; const e=document.createElement('div'); e.className='bk'; e.dataset.n=n;
-    e.style.left=((i+1)/NWK*100-1.55)+'%'; kb.appendChild(e); keyEls[n]=e; } }
+    e.style.width=bw+'%'; e.style.left=((i+1)/NWK*100-bw/2)+'%'; kb.appendChild(e); keyEls[n]=e; } }
+buildKb(); addEventListener('resize',buildKb);
 const ptr={};
 function noteFromEl(t){ const el=t&&t.closest&&t.closest('[data-n]'); return el?+el.dataset.n:null; }
 kb.addEventListener('pointerdown',e=>{ startAudio(); const n=noteFromEl(e.target); if(n==null) return; e.preventDefault(); kb.setPointerCapture&&0; ptr[e.pointerId]=n; userOn(n+octShift*12); });
